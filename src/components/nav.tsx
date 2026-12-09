@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Moon, MoreHorizontal, Sun, X } from "lucide-react";
 import { site } from "../data";
@@ -27,14 +27,27 @@ function useTheme() {
   return { dark, toggle: () => setDark((d) => !d) };
 }
 
+/** Splits text into letters that can each fall when the menu closes. */
+function Pieces({ text }: { text: string }) {
+  return (
+    <>
+      {[...text].map((ch, i) => (
+        <span key={i} data-piece className="inline-block origin-[50%_80%]">
+          {ch === " " ? "\u00a0" : ch}
+        </span>
+      ))}
+    </>
+  );
+}
+
 /** Text that rolls up to reveal a copy of itself on hover. */
 function RollText({ text }: { text: string }) {
   return (
-    <span className="relative inline-block overflow-hidden align-bottom">
+    <span data-roll className="relative inline-block overflow-hidden align-bottom">
       <span className="block transition-transform duration-500 ease-[cubic-bezier(.22,1,.36,1)] group-hover:-translate-y-full">
-        {text}
+        <Pieces text={text} />
       </span>
-      <span aria-hidden="true" className="absolute inset-x-0 top-full block transition-transform duration-500 ease-[cubic-bezier(.22,1,.36,1)] group-hover:-translate-y-full">
+      <span data-roll-copy aria-hidden="true" className="absolute inset-x-0 top-full block transition-transform duration-500 ease-[cubic-bezier(.22,1,.36,1)] group-hover:-translate-y-full">
         {text}
       </span>
     </span>
@@ -44,10 +57,51 @@ function RollText({ text }: { text: string }) {
 export function Nav() {
   const { dark, toggle } = useTheme();
   const [open, setOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const panelRef = useRef<HTMLElement>(null);
+
+  /**
+   * Closing: every letter in the panel drops to the panel floor under "gravity",
+   * tumbling at a random angle, then the panel fades out sideways.
+   */
+  const close = useCallback(
+    (then?: () => void) => {
+      if (closing) return;
+      const panel = panelRef.current;
+      const finish = () => {
+        setOpen(false);
+        setClosing(false);
+        if (then) setTimeout(then, 60);
+      };
+      if (!panel || matchMedia("(prefers-reduced-motion: reduce)").matches) return finish();
+      setClosing(true);
+      const floor = panel.getBoundingClientRect().bottom - 16;
+      let longest = 0;
+      panel.querySelectorAll<HTMLElement>("[data-piece]").forEach((el) => {
+        const r = el.getBoundingClientRect();
+        const drop = Math.max(0, floor - r.bottom - Math.random() * 36);
+        const delay = 180 + Math.random() * 320;
+        const duration = Math.sqrt((2 * drop) / 2600) * 1000 + 80;
+        const spin = (Math.random() < 0.5 ? -1 : 1) * (8 + Math.random() * 42);
+        el.animate(
+          [{ transform: "translateY(0) rotate(0deg)" }, { transform: `translateY(${drop}px) rotate(${spin}deg)` }],
+          { duration, delay, easing: "cubic-bezier(.45,0,.9,.6)", fill: "forwards" },
+        );
+        longest = Math.max(longest, delay + duration);
+      });
+      setTimeout(finish, longest + 220);
+    },
+    [closing],
+  );
+
+  const go = (href: string) => (e: React.MouseEvent) => {
+    e.preventDefault();
+    close(() => document.querySelector(href)?.scrollIntoView({ behavior: "smooth" }));
+  };
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
     window.addEventListener("keydown", onKey);
     const overflow = document.documentElement.style.overflow;
     document.documentElement.style.overflow = "hidden";
@@ -55,7 +109,7 @@ export function Nav() {
       window.removeEventListener("keydown", onKey);
       document.documentElement.style.overflow = overflow;
     };
-  }, [open]);
+  }, [open, close]);
 
   return (
     <>
@@ -65,7 +119,7 @@ export function Nav() {
           animate={{ y: 0, opacity: 1 }}
           transition={{ duration: 0.7, ease, delay: 0.2 }}
           aria-label="Main"
-          className="flex h-[clamp(50px,3.125vw,60px)] w-[clamp(250px,16.7vw,320px)] items-center justify-between rounded-[clamp(14px,1.04vw,20px)] bg-ink py-2.5 pr-2.5 pl-4 text-paper"
+          className="flex h-[clamp(50px,3.125vw,60px)] w-[clamp(250px,16.7vw,320px)] items-center justify-between rounded-[clamp(14px,1.04vw,20px)] bg-[#141414] py-2.5 pr-2.5 pl-4 text-[#f8f7f4] dark:ring-1 dark:ring-white/10"
         >
           <a href="#top" className="text-[clamp(19px,1.15vw,22px)] font-semibold tracking-[-0.04em]">
             {site.firstName}
@@ -84,7 +138,7 @@ export function Nav() {
               onClick={() => setOpen(true)}
               aria-expanded={open}
               aria-label="Open menu"
-              className="grid h-9 w-11 place-items-center rounded-lg bg-paper text-ink transition-transform active:scale-95"
+              className="grid h-9 w-11 place-items-center rounded-lg bg-[#f8f7f4] text-[#141414] transition-transform active:scale-95"
             >
               <MoreHorizontal className="size-5" />
             </button>
@@ -102,22 +156,23 @@ export function Nav() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.4 }}
-              onClick={() => setOpen(false)}
+              onClick={() => close()}
             />
             <motion.aside
               key="panel"
               role="dialog"
               aria-modal="true"
               aria-label="Menu"
-              className="fixed inset-y-2.5 right-2.5 z-[61] flex w-[min(600px,calc(100%-20px))] flex-col rounded-[20px] bg-paper p-[clamp(24px,2.5vw,40px)] text-ink"
+              ref={panelRef}
+              className={`fixed inset-y-2.5 right-2.5 z-[61] flex w-[min(600px,calc(100%-20px))] flex-col rounded-[20px] bg-paper p-[clamp(24px,2.5vw,40px)] text-ink ${closing ? "menu-closing pointer-events-none" : ""}`}
               initial={{ x: "105%" }}
-              animate={{ x: 0 }}
-              exit={{ x: "105%" }}
+              animate={{ x: 0, opacity: 1 }}
+              exit={{ x: -150, opacity: 0, transition: { duration: 0.35, ease: "easeIn" } }}
               transition={{ duration: 0.6, ease }}
             >
               <button
                 type="button"
-                onClick={() => setOpen(false)}
+                onClick={() => close()}
                 className="group ml-auto inline-flex items-center gap-3 text-[18px] tracking-[-0.025em]"
                 autoFocus
               >
@@ -138,7 +193,8 @@ export function Nav() {
                     >
                       <a
                         href={link.href}
-                        onClick={() => setOpen(false)}
+                        onClick={go(link.href)}
+                        aria-label={link.label}
                         className="group block text-[clamp(52px,9svh,88px)] leading-[1.15] font-medium tracking-[-0.04em]"
                       >
                         <RollText text={link.label} />
@@ -154,7 +210,7 @@ export function Nav() {
                 >
                   {SECONDARY.map((link) => (
                     <li key={link.href}>
-                      <a href={link.href} onClick={() => setOpen(false)} className="group inline-block">
+                      <a href={link.href} onClick={go(link.href)} aria-label={link.label} className="group inline-block">
                         <RollText text={link.label} />
                       </a>
                     </li>
@@ -163,8 +219,8 @@ export function Nav() {
               </div>
 
               <div className="flex items-end justify-between gap-4">
-                <a href={`mailto:${site.email}`} className="text-sm tracking-[-0.025em] hover:underline">
-                  {site.email}
+                <a href={`mailto:${site.email}`} aria-label={site.email} className="text-sm tracking-[-0.025em] hover:underline">
+                  <Pieces text={site.email} />
                 </a>
                 <div className="flex gap-2">
                   {[
@@ -177,6 +233,7 @@ export function Nav() {
                       target="_blank"
                       rel="noreferrer"
                       aria-label={s.label}
+                      data-piece
                       className="grid size-10 place-items-center rounded-full bg-ink text-paper transition-transform hover:-translate-y-0.5"
                     >
                       {s.icon}

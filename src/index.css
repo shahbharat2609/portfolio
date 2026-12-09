@@ -80,6 +80,14 @@ body::after {
   margin-inline: auto;
 }
 
+/* Menu closing: let falling letters leave their roll-over windows */
+.menu-closing [data-roll] {
+  overflow: visible;
+}
+.menu-closing [data-roll-copy] {
+  visibility: hidden;
+}
+
 /* Footer avatar: blinks, sways a little and waves now and then */
 .p-blink {
   animation: p-blink 4.5s infinite;
