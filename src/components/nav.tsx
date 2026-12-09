@@ -60,9 +60,11 @@ export function Nav() {
   const [closing, setClosing] = useState(false);
   const panelRef = useRef<HTMLElement>(null);
 
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
   /**
-   * Closing: every letter in the panel drops to the panel floor under "gravity",
-   * tumbling at a random angle, then the panel fades out sideways.
+   * Closing, as on the reference site: every letter drops out through the bottom
+   * of the panel (which clips it), then the empty panel shrinks into the menu button.
    */
   const close = useCallback(
     (then?: () => void) => {
@@ -75,21 +77,40 @@ export function Nav() {
       };
       if (!panel || matchMedia("(prefers-reduced-motion: reduce)").matches) return finish();
       setClosing(true);
-      const floor = panel.getBoundingClientRect().bottom - 16;
+      const box = panel.getBoundingClientRect();
       let longest = 0;
       panel.querySelectorAll<HTMLElement>("[data-piece]").forEach((el) => {
         const r = el.getBoundingClientRect();
-        const drop = Math.max(0, floor - r.bottom - Math.random() * 36);
-        const delay = 180 + Math.random() * 320;
-        const duration = Math.sqrt((2 * drop) / 2600) * 1000 + 80;
-        const spin = (Math.random() < 0.5 ? -1 : 1) * (8 + Math.random() * 42);
+        // Far enough to leave the panel completely.
+        const drop = box.bottom - r.top + 40 + Math.random() * 120;
+        const delay = 220 + Math.random() * 260;
+        const duration = 520 + Math.random() * 260;
+        const spin = (Math.random() < 0.5 ? -1 : 1) * (10 + Math.random() * 50);
+        const drift = (Math.random() - 0.5) * 30;
         el.animate(
-          [{ transform: "translateY(0) rotate(0deg)" }, { transform: `translateY(${drop}px) rotate(${spin}deg)` }],
-          { duration, delay, easing: "cubic-bezier(.45,0,.9,.6)", fill: "forwards" },
+          [
+            { transform: "translate(0,0) rotate(0deg)" },
+            { transform: `translate(${drift}px,${drop}px) rotate(${spin}deg)` },
+          ],
+          { duration, delay, easing: "cubic-bezier(.5,0,.95,.55)", fill: "forwards" },
         );
         longest = Math.max(longest, delay + duration);
       });
-      setTimeout(finish, longest + 220);
+
+      // Then the empty panel collapses into the menu button.
+      const t = triggerRef.current?.getBoundingClientRect();
+      const shrink = 420;
+      const collapse = t
+        ? `translate(${t.left - box.left}px,${t.top - box.top}px) scale(${t.width / box.width},${t.height / box.height})`
+        : "scale(0.9)";
+      panel.animate(
+        [
+          { transform: "translate(0,0) scale(1)", opacity: 1 },
+          { transform: collapse, opacity: 0 },
+        ],
+        { duration: shrink, delay: longest - 40, easing: "cubic-bezier(.65,0,.35,1)", fill: "forwards" },
+      );
+      setTimeout(finish, longest - 40 + shrink);
     },
     [closing],
   );
@@ -135,6 +156,7 @@ export function Nav() {
             </button>
             <button
               type="button"
+              ref={triggerRef}
               onClick={() => setOpen(true)}
               aria-expanded={open}
               aria-label="Open menu"
@@ -164,10 +186,11 @@ export function Nav() {
               aria-modal="true"
               aria-label="Menu"
               ref={panelRef}
-              className={`fixed inset-y-2.5 right-2.5 z-[61] flex w-[min(600px,calc(100%-20px))] flex-col rounded-[20px] bg-paper p-[clamp(24px,2.5vw,40px)] text-ink ${closing ? "menu-closing pointer-events-none" : ""}`}
+              style={{ transformOrigin: "top left" }}
+              className={`fixed inset-y-[clamp(10px,1.25vw,24px)] right-[clamp(10px,1.25vw,24px)] z-[61] flex w-[min(680px,calc(100%-20px))] flex-col overflow-hidden rounded-[24px] bg-[#fafafa] p-[clamp(24px,2.5vw,40px)] text-[#111] ${closing ? "menu-closing pointer-events-none" : ""}`}
               initial={{ x: "105%" }}
-              animate={{ x: 0, opacity: 1 }}
-              exit={{ x: -150, opacity: 0, transition: { duration: 0.35, ease: "easeIn" } }}
+              animate={{ x: 0 }}
+              exit={{ opacity: 0, transition: { duration: 0 } }}
               transition={{ duration: 0.6, ease }}
             >
               <button
@@ -176,8 +199,11 @@ export function Nav() {
                 className="group ml-auto inline-flex items-center gap-3 text-[18px] tracking-[-0.025em]"
                 autoFocus
               >
-                close
-                <span className="grid size-11 place-items-center rounded-full bg-ink text-paper transition-transform group-hover:rotate-90">
+                <span aria-hidden="true">
+                  <Pieces text="close" />
+                </span>
+                <span className="sr-only">Close menu</span>
+                <span data-piece className="grid size-11 place-items-center rounded-full bg-[#111] text-[#fafafa] transition-transform group-hover:rotate-90">
                   <X className="size-5" />
                 </span>
               </button>
@@ -234,7 +260,7 @@ export function Nav() {
                       rel="noreferrer"
                       aria-label={s.label}
                       data-piece
-                      className="grid size-10 place-items-center rounded-full bg-ink text-paper transition-transform hover:-translate-y-0.5"
+                      className="grid size-10 place-items-center rounded-full bg-[#111] text-[#fafafa] transition-transform hover:-translate-y-0.5"
                     >
                       {s.icon}
                     </a>
