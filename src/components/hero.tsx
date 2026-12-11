@@ -213,24 +213,44 @@ function useTyping(phrases: string[], reduce: boolean) {
 }
 
 /** Each letter flips up from below its baseline, one after another. */
-function Letters({ text, delay, reduce }: { text: string; delay: number; reduce: boolean }) {
+/** GSAP's power3.out, used by the reference intro. */
+const POWER3_OUT = [0.215, 0.61, 0.355, 1] as const;
+
+/**
+ * One word of the headline. The top word rises from below (left to right),
+ * the bottom word drops in from above (right to left), each letter flipping
+ * and stretching back to full height as it lands.
+ */
+function Letters({ text, line, show }: { text: string; line: 0 | 1; show: boolean }) {
+  const dir = line === 0 ? 1 : -1;
+  const n = text.length;
   return (
     <>
-      {text.split("").map((ch, i) => (
-        <span
-          key={i}
-          className="inline-block [clip-path:inset(-40%_-30%_0_-30%)] [perspective:700px]"
-        >
-          <motion.span
-            className="inline-block origin-[50%_100%]"
-            initial={reduce ? false : { rotateX: -95, y: "35%", opacity: 0 }}
-            animate={{ rotateX: 0, y: 0, opacity: 1 }}
-            transition={{ duration: 0.95, ease, delay: delay + i * 0.05 }}
-          >
-            {ch}
-          </motion.span>
-        </span>
-      ))}
+      {text.split("").map((ch, i) => {
+        const order = line === 0 ? i : n - 1 - i;
+        return (
+          <span key={i} className="-my-[0.12em] inline-flex overflow-clip py-[0.12em] [perspective:600px]">
+            <motion.span
+              className="inline-block"
+              style={{ transformOrigin: line === 0 ? "50% 100%" : "50% 0%" }}
+              initial="out"
+              animate={show ? "in" : "out"}
+              variants={{
+                out: { y: `${105 * dir}%`, rotateX: -80 * dir, scaleY: 0.65, opacity: 0, transition: { duration: 0 } },
+                in: {
+                  y: "0%",
+                  rotateX: 0,
+                  scaleY: 1,
+                  opacity: 1,
+                  transition: { duration: 0.82, ease: POWER3_OUT, delay: 0.1 * line + order * 0.035 },
+                },
+              }}
+            >
+              {ch}
+            </motion.span>
+          </span>
+        );
+      })}
     </>
   );
 }
@@ -240,28 +260,69 @@ const MARKS = {
   close: { w: 117, d: "M10 98 L44 6 M70 10 L108 52 L70 94" },
 };
 
-/** The thick `<` and `/>` beside the headline, with a soft offset shadow. */
-function CodeMark({ kind, delay, reduce }: { kind: keyof typeof MARKS; delay: number; reduce: boolean }) {
+/** The thick `<` and `/>` beside the headline; they swing upright from a 45° tilt. */
+function CodeMark({ kind, show }: { kind: keyof typeof MARKS; show: boolean }) {
   const m = MARKS[kind];
-  const side = kind === "open" ? "right-[calc(100%+0.1em)]" : "left-[calc(100%+0.1em)]";
+  const first = kind === "open";
+  const side = first ? "right-[calc(100%+0.1em)]" : "left-[calc(100%+0.1em)]";
   return (
-    <motion.svg
-      viewBox={`0 0 ${m.w} 104`}
-      className={`absolute top-1/2 h-[clamp(40px,7vw,104px)] w-auto overflow-visible ${side}`}
-      initial={reduce ? false : { y: "-110%", opacity: 0 }}
-      animate={{ y: "-50%", opacity: 1 }}
-      transition={{ duration: 1, ease, delay }}
-      aria-hidden="true"
-    >
-      <path d={m.d} transform="translate(5 5)" fill="none" stroke="currentColor" strokeOpacity={0.22} strokeWidth={11} strokeLinecap="square" />
-      <path d={m.d} fill="none" stroke="currentColor" strokeWidth={11} strokeLinecap="square" />
-    </motion.svg>
+    <span className={`absolute top-1/2 -translate-y-1/2 ${side}`} aria-hidden="true">
+      <motion.svg
+        viewBox={`0 0 ${m.w} 104`}
+        className="block h-[clamp(40px,7vw,104px)] w-auto overflow-visible"
+        style={{ transformOrigin: "50% 50%" }}
+        initial="out"
+        animate={show ? "in" : "out"}
+        variants={{
+          out: { rotate: first ? -45 : 45, scale: 0.96, opacity: 0, transition: { duration: 0 } },
+          in: {
+            rotate: 0,
+            scale: 1,
+            opacity: 1,
+            transition: { duration: 0.95, ease: POWER3_OUT, delay: 0.06 + (first ? 0 : 0.08) },
+          },
+        }}
+      >
+        <path d={m.d} transform="translate(5 5)" fill="none" stroke="currentColor" strokeOpacity={0.22} strokeWidth={11} strokeLinecap="square" />
+        <path d={m.d} fill="none" stroke="currentColor" strokeWidth={11} strokeLinecap="square" />
+      </motion.svg>
+    </span>
   );
+}
+
+/**
+ * Whether the headline intro should be showing. Like the reference, it resets
+ * when the headline is less than 40% on screen and plays again when it returns.
+ */
+function useIntro(ref: React.RefObject<HTMLElement | null>, reduce: boolean) {
+  const [show, setShow] = useState(reduce);
+  useEffect(() => {
+    const el = ref.current;
+    if (reduce || !el) return setShow(true);
+    const io = new IntersectionObserver(([e]) => setShow(e.isIntersecting && e.intersectionRatio >= 0.4), {
+      threshold: [0, 0.4],
+    });
+    io.observe(el);
+    // Replay when the page is restored from the back/forward cache.
+    const onShow = (ev: PageTransitionEvent) => {
+      if (!ev.persisted) return;
+      setShow(false);
+      requestAnimationFrame(() => requestAnimationFrame(() => setShow(true)));
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => {
+      io.disconnect();
+      window.removeEventListener("pageshow", onShow);
+    };
+  }, [ref, reduce]);
+  return show;
 }
 
 export function Hero() {
   const reduce = !!useReducedMotion();
   const typed = useTyping(site.taglines, reduce);
+  const headline = useRef<HTMLHeadingElement>(null);
+  const show = useIntro(headline, reduce);
 
   return (
     <section
@@ -272,17 +333,18 @@ export function Hero() {
 
       {/* Headline sits just above the portrait and overlaps its top edge by 28px. */}
       <h1
+        ref={headline}
         aria-label="Software engineer"
         className="absolute inset-x-0 bottom-[calc(24px+var(--img-h)-28px)] z-10 text-center text-[min(12.1vw,20svh)] leading-[0.9] font-black tracking-[-0.035em] uppercase"
       >
         <span aria-hidden="true" className="relative inline-block whitespace-nowrap">
-          <CodeMark kind="open" delay={0.1} reduce={reduce} />
-          <Letters text="Software" delay={0.15} reduce={reduce} />
+          <CodeMark kind="open" show={show} />
+          <Letters text="Software" line={0} show={show} />
         </span>
         <br />
         <span aria-hidden="true" className="relative inline-block whitespace-nowrap">
-          <Letters text="Engineer" delay={0.45} reduce={reduce} />
-          <CodeMark kind="close" delay={0.9} reduce={reduce} />
+          <Letters text="Engineer" line={1} show={show} />
+          <CodeMark kind="close" show={show} />
         </span>
       </h1>
 

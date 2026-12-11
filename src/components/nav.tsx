@@ -40,16 +40,112 @@ function Pieces({ text }: { text: string }) {
   );
 }
 
-/** Text that rolls up to reveal a copy of itself on hover. */
-function RollText({ text }: { text: string }) {
+
+/**
+ * The name in the pill does one full turn every 3 seconds, and on hover or
+ * keyboard focus: a quick start, then a smooth slow-down that lands upright.
+ */
+function SpinningName({ text, link }: { text: string; link: React.RefObject<HTMLAnchorElement | null> }) {
+  const el = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const t = el.current;
+    const a = link.current;
+    if (!t || !a) return;
+    const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+    type Spin = { from: number; target: number; started: number; speed: number; fastFor: number; coastFor: number };
+    let spin: Spin | null = null;
+    let frame = 0;
+    let timer = 0;
+    let hovering = false;
+
+    // Constant speed for `fastFor` ms, then a linear slow-down to zero at the target.
+    const at = (now: number) => {
+      if (!spin) return { angle: 0, speed: 0, done: true };
+      const e = Math.max(0, now - spin.started);
+      if (e < spin.fastFor) return { angle: spin.from + spin.speed * e, speed: spin.speed, done: false };
+      const k = Math.min(1, (e - spin.fastFor) / spin.coastFor);
+      const coast = (spin.speed * spin.coastFor) / 2;
+      return { angle: spin.from + spin.speed * spin.fastFor + coast * (2 * k - k * k), speed: spin.speed * (1 - k), done: k === 1 };
+    };
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      spin = null;
+      t.style.removeProperty("transform");
+    };
+    const tick = (now: number) => {
+      const s = at(now);
+      if (s.done) return stop();
+      t.style.transform = `rotate(${s.angle}deg)`;
+      frame = requestAnimationFrame(tick);
+    };
+    const run = (s: Spin) => {
+      cancelAnimationFrame(frame);
+      spin = s;
+      frame = requestAnimationFrame(tick);
+    };
+    const start = () => {
+      if (reduce.matches || document.hidden) return;
+      const now = performance.now();
+      const { angle } = at(now);
+      let left = 360 - (((angle % 360) + 360) % 360);
+      if (left < 180) left += 360;
+      run({ from: angle, target: angle + left, started: now, speed: 1.05, fastFor: 120, coastFor: (2 * (left - 126)) / 1.05 });
+    };
+    const settle = () => {
+      if (!spin) return;
+      const now = performance.now();
+      const s = at(now);
+      if (s.done || s.speed <= 0) return stop();
+      run({ from: s.angle, target: spin.target, started: now, speed: s.speed, fastFor: 0, coastFor: (2 * (spin.target - s.angle)) / s.speed });
+    };
+    const schedule = () => {
+      clearInterval(timer);
+      if (reduce.matches || document.hidden) {
+        hovering = false;
+        return stop();
+      }
+      if (!hovering && document.activeElement !== a) timer = window.setInterval(() => !spin && !hovering && start(), 3000);
+    };
+    const enter = (e: PointerEvent) => {
+      if (e.pointerType === "touch" || hovering) return;
+      hovering = true;
+      clearInterval(timer);
+      start();
+    };
+    const leave = () => {
+      hovering = false;
+      settle();
+      schedule();
+    };
+    const focus = () => {
+      clearInterval(timer);
+      if (!hovering && a.matches(":focus-visible")) start();
+    };
+    const blur = () => {
+      if (!hovering) settle();
+      schedule();
+    };
+    a.addEventListener("pointerenter", enter);
+    a.addEventListener("pointerleave", leave);
+    a.addEventListener("focus", focus);
+    a.addEventListener("blur", blur);
+    reduce.addEventListener("change", schedule);
+    document.addEventListener("visibilitychange", schedule);
+    schedule();
+    return () => {
+      clearInterval(timer);
+      stop();
+      a.removeEventListener("pointerenter", enter);
+      a.removeEventListener("pointerleave", leave);
+      a.removeEventListener("focus", focus);
+      a.removeEventListener("blur", blur);
+      reduce.removeEventListener("change", schedule);
+      document.removeEventListener("visibilitychange", schedule);
+    };
+  }, [link]);
   return (
-    <span data-roll className="relative inline-block overflow-hidden align-bottom">
-      <span className="block transition-transform duration-500 ease-[cubic-bezier(.22,1,.36,1)] group-hover:-translate-y-full">
-        <Pieces text={text} />
-      </span>
-      <span data-roll-copy aria-hidden="true" className="absolute inset-x-0 top-full block transition-transform duration-500 ease-[cubic-bezier(.22,1,.36,1)] group-hover:-translate-y-full">
-        {text}
-      </span>
+    <span ref={el} className="inline-block origin-center">
+      {text}
     </span>
   );
 }
@@ -61,6 +157,7 @@ export function Nav() {
   const panelRef = useRef<HTMLElement>(null);
 
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const wordmark = useRef<HTMLAnchorElement>(null);
 
   /**
    * Closing, as on the reference site: every letter drops out through the bottom
@@ -142,8 +239,8 @@ export function Nav() {
           aria-label="Main"
           className="flex h-[clamp(50px,3.125vw,60px)] w-[clamp(250px,16.7vw,320px)] items-center justify-between rounded-[clamp(14px,1.04vw,20px)] bg-[#141414] py-2.5 pr-2.5 pl-4 text-[#f8f7f4] dark:ring-1 dark:ring-white/10"
         >
-          <a href="#top" className="text-[clamp(19px,1.15vw,22px)] font-semibold tracking-[-0.04em]">
-            {site.firstName}
+          <a href="#top" ref={wordmark} className="text-[clamp(19px,1.15vw,22px)] font-semibold tracking-[-0.04em]">
+            <SpinningName text={site.firstName} link={wordmark} />
           </a>
           <div className="flex items-center gap-[9px]">
             <button
@@ -210,38 +307,37 @@ export function Nav() {
 
               <div className="my-auto">
                 <ul>
-                  {PRIMARY.map((link, i) => (
-                    <motion.li
-                      key={link.href}
-                      initial={{ opacity: 0, y: 30 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.6, ease, delay: 0.15 + i * 0.07 }}
-                    >
+                  {PRIMARY.map((link) => (
+                    <li key={link.href}>
                       <a
                         href={link.href}
                         onClick={go(link.href)}
                         aria-label={link.label}
-                        className="group block text-[clamp(52px,9svh,88px)] leading-[1.15] font-medium tracking-[-0.04em]"
+                        className="block text-[clamp(52px,9svh,88px)] leading-[1.15] font-medium tracking-[-0.04em] hover:text-[#555]"
                       >
-                        <RollText text={link.label} />
-                      </a>
-                    </motion.li>
-                  ))}
-                </ul>
-                <motion.ul
-                  className="mt-8 flex flex-wrap gap-x-5 gap-y-2 text-[15px]"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  transition={{ delay: 0.4 }}
-                >
-                  {SECONDARY.map((link) => (
-                    <li key={link.href}>
-                      <a href={link.href} onClick={go(link.href)} aria-label={link.label} className="group inline-block">
-                        <RollText text={link.label} />
+                        <span aria-hidden="true">
+                          <Pieces text={link.label} />
+                        </span>
                       </a>
                     </li>
                   ))}
-                </motion.ul>
+                </ul>
+                <ul className="mt-8 flex flex-wrap gap-x-5 gap-y-2 text-[15px]">
+                  {SECONDARY.map((link) => (
+                    <li key={link.href}>
+                      <a
+                        href={link.href}
+                        onClick={go(link.href)}
+                        aria-label={link.label}
+                        className="inline-flex min-h-11 items-center underline-offset-[5px] hover:underline"
+                      >
+                        <span aria-hidden="true">
+                          <Pieces text={link.label} />
+                        </span>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
               </div>
 
               <div className="flex items-end justify-between gap-4">
